@@ -80,7 +80,7 @@ MAINTAINER="Claude Desktop Linux Maintainers"
 DESCRIPTION="Claude Desktop for Linux"
 PROJECT_ROOT="$(pwd)" WORK_DIR="$PROJECT_ROOT/build" APP_STAGING_DIR="$WORK_DIR/electron-app" VERSION="" 
 echo -e "\033[1;36m--- Argument Parsing ---\033[0m"
-BUILD_FORMAT="deb"    CLEANUP_ACTION="yes"  TEST_FLAGS_MODE=false
+BUILD_FORMAT="deb"    CLEANUP_ACTION="no"  TEST_FLAGS_MODE=false
 while [[ $# -gt 0 ]]; do
     key="$1"
     case $key in
@@ -101,7 +101,7 @@ while [[ $# -gt 0 ]]; do
         -h|--help)
         echo "Usage: $0 [--build deb|appimage] [--clean yes|no] [--test-flags]"
         echo "  --build: Specify the build format (deb or appimage). Default: deb"
-        echo "  --clean: Specify whether to clean intermediate build files (yes or no). Default: yes"
+        echo "  --clean: Specify whether to clean intermediate build files (yes or no). Default: no"
         echo "  --test-flags: Parse flags, print results, and exit without building."
         exit 0
         ;;
@@ -198,7 +198,7 @@ if [ -n "$DEPS_TO_INSTALL" ]; then
     echo "✓ System dependencies installed successfully via sudo."
 fi
 
-rm -rf "$WORK_DIR"
+# rm -rf "$WORK_DIR"  #jbmod
 mkdir -p "$WORK_DIR"
 mkdir -p "$APP_STAGING_DIR" 
 echo -e "\033[1;36m--- Electron & Asar Handling ---\033[0m"
@@ -342,7 +342,7 @@ echo "detection flag to to enable title bar"
 echo "Current working directory: '$PWD'"
 
 SEARCH_BASE="app.asar.contents/.vite/renderer/main_window/assets"
-TARGET_PATTERN="MainWindowPage-*.js"
+TARGET_PATTERN="MainWindowPage-Dj7FSO9L.js"      # TODO: replace dirty quick fix
 
 echo "Searching for '$TARGET_PATTERN' within '$SEARCH_BASE'..."
 # Find the target file recursively (ensure only one matches)
