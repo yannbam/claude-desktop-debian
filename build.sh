@@ -80,7 +80,7 @@ MAINTAINER="Claude Desktop Linux Maintainers"
 DESCRIPTION="Claude Desktop for Linux"
 PROJECT_ROOT="$(pwd)" WORK_DIR="$PROJECT_ROOT/build" APP_STAGING_DIR="$WORK_DIR/electron-app" VERSION="" 
 echo -e "\033[1;36m--- Argument Parsing ---\033[0m"
-BUILD_FORMAT="deb"    CLEANUP_ACTION="no"  TEST_FLAGS_MODE=false
+BUILD_FORMAT="deb"    CLEANUP_ACTION="no"  TEST_FLAGS_MODE=false  SKIP_DOWNLOAD=false
 while [[ $# -gt 0 ]]; do
     key="$1"
     case $key in
@@ -98,10 +98,15 @@ while [[ $# -gt 0 ]]; do
         TEST_FLAGS_MODE=true
         shift # past argument
         ;;
+        -s|--skip-download)
+        SKIP_DOWNLOAD=true
+        shift # past argument
+        ;;
         -h|--help)
-        echo "Usage: $0 [--build deb|appimage] [--clean yes|no] [--test-flags]"
+        echo "Usage: $0 [--build deb|appimage] [--clean yes|no] [--skip-download] [--test-flags]"
         echo "  --build: Specify the build format (deb or appimage). Default: deb"
         echo "  --clean: Specify whether to clean intermediate build files (yes or no). Default: no"
+        echo "  --skip-download, -s: Skip downloading the installer if it already exists in build/"
         echo "  --test-flags: Parse flags, print results, and exit without building."
         exit 0
         ;;
@@ -125,6 +130,7 @@ fi
 
 echo "Selected build format: $BUILD_FORMAT"
 echo "Cleanup intermediate files: $CLEANUP_ACTION"
+echo "Skip download: $SKIP_DOWNLOAD"
 
 PERFORM_CLEANUP=false
 if [ "$CLEANUP_ACTION" = "yes" ]; then
@@ -339,13 +345,17 @@ echo "Using asar executable: $ASAR_EXEC"
 
 
 echo -e "\033[1;36m--- Download the latest Claude executable ---\033[0m"
-echo "📥 Downloading Claude Desktop installer for $ARCHITECTURE..."
 CLAUDE_EXE_PATH="$WORK_DIR/$CLAUDE_EXE_FILENAME"
-if ! wget -O "$CLAUDE_EXE_PATH" "$CLAUDE_DOWNLOAD_URL"; then
-    echo "❌ Failed to download Claude Desktop installer from $CLAUDE_DOWNLOAD_URL"
-    exit 1
+if [ "$SKIP_DOWNLOAD" = true ] && [ -f "$CLAUDE_EXE_PATH" ]; then
+    echo "⏭️  Skipping download (--skip-download flag set and $CLAUDE_EXE_FILENAME exists)"
+else
+    echo "📥 Downloading Claude Desktop installer for $ARCHITECTURE..."
+    if ! wget -O "$CLAUDE_EXE_PATH" "$CLAUDE_DOWNLOAD_URL"; then
+        echo "❌ Failed to download Claude Desktop installer from $CLAUDE_DOWNLOAD_URL"
+        exit 1
+    fi
+    echo "✓ Download complete: $CLAUDE_EXE_FILENAME"
 fi
-echo "✓ Download complete: $CLAUDE_EXE_FILENAME"
 
 echo "📦 Extracting resources from $CLAUDE_EXE_FILENAME into separate directory..."
 CLAUDE_EXTRACT_DIR="$WORK_DIR/claude-extract"
@@ -524,7 +534,7 @@ echo "detection flag to to enable title bar"
 echo "Current working directory: '$PWD'"
 
 SEARCH_BASE="app.asar.contents/.vite/renderer/main_window/assets"
-TARGET_PATTERN="MainWindowPage-Dj7FSO9L.js"      # TODO: replace dirty quick fix
+TARGET_PATTERN="MainWindowPage-*.js"  # Use wildcard to match any version hash
 
 echo "Searching for '$TARGET_PATTERN' within '$SEARCH_BASE'..."
 # Find the target file recursively (ensure only one matches)
