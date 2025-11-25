@@ -58,15 +58,19 @@ echo "✓ Icons installed"
 
 # --- Copy Application Files ---
 echo "📦 Copying application files from $APP_STAGING_DIR..."
-cp "$APP_STAGING_DIR/app.asar" "$INSTALL_DIR/lib/$PACKAGE_NAME/"
-cp -r "$APP_STAGING_DIR/app.asar.unpacked" "$INSTALL_DIR/lib/$PACKAGE_NAME/"
 
-# Copy local electron if it was packaged (check if node_modules exists in staging)
+# Copy local electron first if it was packaged (check if node_modules exists in staging)
 if [ -d "$APP_STAGING_DIR/node_modules" ]; then
     echo "Copying packaged electron..."
     cp -r "$APP_STAGING_DIR/node_modules" "$INSTALL_DIR/lib/$PACKAGE_NAME/"
 fi
-echo "✓ Application files copied"
+
+# Install app.asar in Electron's resources directory where process.resourcesPath points
+RESOURCES_DIR="$INSTALL_DIR/lib/$PACKAGE_NAME/node_modules/electron/dist/resources"
+mkdir -p "$RESOURCES_DIR"
+cp "$APP_STAGING_DIR/app.asar" "$RESOURCES_DIR/"
+cp -r "$APP_STAGING_DIR/app.asar.unpacked" "$RESOURCES_DIR/"
+echo "✓ Application files copied to Electron resources directory"
 
 # --- Create Desktop Entry ---
 echo "📝 Creating desktop entry..."
@@ -87,16 +91,35 @@ echo "✓ Desktop entry created"
 echo "🚀 Creating launcher script..."
 cat > "$INSTALL_DIR/bin/claude-desktop" << EOF
 #!/bin/bash
-LOG_FILE="\$HOME/claude-desktop-launcher.log"
-echo "--- Claude Desktop Launcher Start ---" >> "\$LOG_FILE"
+LOG_DIR="\${XDG_CACHE_HOME:-\$HOME/.cache}/claude-desktop-debian"
+mkdir -p "\$LOG_DIR"
+LOG_FILE="\$LOG_DIR/launcher.log"
+echo "--- Claude Desktop Launcher Start ---" > "\$LOG_FILE"
 echo "Timestamp: \$(date)" >> "\$LOG_FILE"
 echo "Arguments: \$@" >> "\$LOG_FILE"
+
+export ELECTRON_FORCE_IS_PACKAGED=true
 
 # Detect if Wayland is likely running
 IS_WAYLAND=false
 if [ ! -z "\$WAYLAND_DISPLAY" ]; then
   IS_WAYLAND=true
   echo "Wayland detected" >> "\$LOG_FILE"
+fi
+
+# Check for display issues and set compatibility mode if needed
+if [ "\$IS_WAYLAND" = true ]; then
+  echo "Setting Wayland compatibility mode..." >> "\$LOG_FILE"
+  # Use native Wayland backend with GlobalShortcuts Portal support
+  export ELECTRON_OZONE_PLATFORM_HINT=wayland
+  # Keep GPU acceleration enabled for better performance
+  echo "Wayland compatibility mode enabled (using native Wayland backend)" >> "\$LOG_FILE"
+elif [ -z "\$DISPLAY" ] && [ -z "\$WAYLAND_DISPLAY" ]; then
+  echo "No display detected (TTY session) - cannot start graphical application" >> "\$LOG_FILE"
+  # No graphical environment detected; display error message in TTY session
+  echo "Error: Claude Desktop requires a graphical desktop environment." >&2
+  echo "Please run from within an X11 or Wayland session, not from a TTY." >&2
+  exit 1
 fi
 
 # Determine Electron executable path
@@ -122,16 +145,31 @@ else
 fi
 
 # Base command arguments array, starting with app path
-APP_PATH="/usr/lib/$PACKAGE_NAME/app.asar"
+# App is now in Electron's resources directory
+APP_PATH="/usr/lib/$PACKAGE_NAME/node_modules/electron/dist/resources/app.asar"
 ELECTRON_ARGS=("\$APP_PATH")
 
-# Add Wayland flags if Wayland is detected
+# Add compatibility flags
 if [ "\$IS_WAYLAND" = true ]; then
-  echo "Adding Wayland flags" >> "\$LOG_FILE"
-  ELECTRON_ARGS+=("--enable-features=UseOzonePlatform,WaylandWindowDecorations" "--ozone-platform=wayland" "--enable-wayland-ime" "--wayland-text-input-version=3")
+  echo "Adding compatibility flags for Wayland session" >> "\$LOG_FILE"
+  ELECTRON_ARGS+=("--no-sandbox")
+  # Enable Wayland features for Electron 37+
+  ELECTRON_ARGS+=("--enable-features=UseOzonePlatform,WaylandWindowDecorations,GlobalShortcutsPortal")
+  ELECTRON_ARGS+=("--ozone-platform=wayland")
+  ELECTRON_ARGS+=("--enable-wayland-ime")
+  ELECTRON_ARGS+=("--wayland-text-input-version=3")
+  echo "Enabled native Wayland support with GlobalShortcuts Portal" >> "\$LOG_FILE"
+else
+  # X11 session - ensure native window decorations
+  echo "X11 session detected, enabling native window decorations" >> "\$LOG_FILE"
 fi
 
-# Change to the application directory
+# Force disable custom titlebar for all sessions
+ELECTRON_ARGS+=("--disable-features=CustomTitlebar")
+# Try to force native frame
+export ELECTRON_USE_SYSTEM_TITLE_BAR=1
+
+# Change to the application directory (not resources dir - app needs this as base)
 APP_DIR="/usr/lib/$PACKAGE_NAME"
 echo "Changing directory to \$APP_DIR" >> "\$LOG_FILE"
 cd "\$APP_DIR" || { echo "Failed to cd to \$APP_DIR" >> "\$LOG_FILE"; exit 1; }
@@ -207,6 +245,14 @@ echo "✓ Postinst script created"
 # --- Build .deb Package ---
 echo "📦 Building .deb package..."
 DEB_FILE="$WORK_DIR/${PACKAGE_NAME}_${VERSION}_${ARCHITECTURE}.deb"
+
+# Fix DEBIAN directory permissions (must be 755 for dpkg-deb)
+echo "Setting DEBIAN directory permissions..."
+chmod 755 "$PACKAGE_ROOT/DEBIAN"
+
+# Fix script permissions in DEBIAN directory
+echo "Setting script permissions..."
+chmod 755 "$PACKAGE_ROOT/DEBIAN/postinst"
 
 if ! dpkg-deb --build "$PACKAGE_ROOT" "$DEB_FILE"; then
     echo "❌ Failed to build .deb package"

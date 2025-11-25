@@ -26,18 +26,22 @@ mkdir -p "$APPDIR_PATH/usr/share/icons/hicolor/256x256/apps"
 mkdir -p "$APPDIR_PATH/usr/share/applications"
 
 echo "📦 Staging application files into AppDir..."
-# Copy the core application files (asar, unpacked resources, node_modules if present)
-# Explicitly copy required components to ensure hidden files/dirs like .bin are included
-if [ -f "$APP_STAGING_DIR/app.asar" ]; then
-    cp -a "$APP_STAGING_DIR/app.asar" "$APPDIR_PATH/usr/lib/"
-fi
-if [ -d "$APP_STAGING_DIR/app.asar.unpacked" ]; then
-    cp -a "$APP_STAGING_DIR/app.asar.unpacked" "$APPDIR_PATH/usr/lib/"
-fi
+# Copy node_modules first to set up Electron directory structure
 if [ -d "$APP_STAGING_DIR/node_modules" ]; then
     echo "Copying node_modules from staging to AppDir..."
     cp -a "$APP_STAGING_DIR/node_modules" "$APPDIR_PATH/usr/lib/"
 fi
+
+# Install app.asar in Electron's resources directory where process.resourcesPath points
+RESOURCES_DIR="$APPDIR_PATH/usr/lib/node_modules/electron/dist/resources"
+mkdir -p "$RESOURCES_DIR"
+if [ -f "$APP_STAGING_DIR/app.asar" ]; then
+    cp -a "$APP_STAGING_DIR/app.asar" "$RESOURCES_DIR/"
+fi
+if [ -d "$APP_STAGING_DIR/app.asar.unpacked" ]; then
+    cp -a "$APP_STAGING_DIR/app.asar.unpacked" "$RESOURCES_DIR/"
+fi
+echo "✓ Application files copied to Electron resources directory"
 
 # Ensure Electron is bundled within the AppDir for portability
 # Check if electron was copied into the staging dir's node_modules
@@ -77,10 +81,10 @@ if [ -z "\$APPIMAGE_PATH" ]; then
     fi
 fi
 
-# --- Desktop Integration (Handled by AppImageLauncher) ---
+# --- Desktop Integration (Handled by Gear Lever) ---
 # The bundled .desktop file (claude-desktop-appimage.desktop) inside the AppImage
 # contains the necessary MimeType=x-scheme-handler/claude; entry.
-# AppImageLauncher (or similar tools) will use this file to integrate
+# Gear Lever (or similar tools) will use this file to integrate
 # the AppImage with the system, including setting up the URI scheme handler,
 # if the user chooses to integrate. No manual registration is needed here.
 # --- End Desktop Integration ---
@@ -88,6 +92,8 @@ fi
 
 # Set up environment variables if needed (e.g., LD_LIBRARY_PATH)
 # export LD_LIBRARY_PATH="\$APPDIR/usr/lib:\$LD_LIBRARY_PATH"
+
+export ELECTRON_FORCE_IS_PACKAGED=true
 
 # Detect if Wayland is likely running
 IS_WAYLAND=false
@@ -98,7 +104,8 @@ fi
 # Path to the bundled Electron executable
 # Use the path relative to AppRun within the 'electron/dist' module directory
 ELECTRON_EXEC="\$APPDIR/usr/lib/node_modules/electron/dist/electron"
-APP_PATH="\$APPDIR/usr/lib/app.asar"
+# App is now in Electron's resources directory
+APP_PATH="\$APPDIR/usr/lib/node_modules/electron/dist/resources/app.asar"
 
 # Base command arguments array
 # Add --no-sandbox flag to avoid sandbox issues within AppImage
@@ -107,25 +114,35 @@ ELECTRON_ARGS=("--no-sandbox" "\$APP_PATH")
 # Add Wayland flags if Wayland is detected
 if [ "\$IS_WAYLAND" = true ]; then
   echo "AppRun: Wayland detected, adding flags."
-  ELECTRON_ARGS+=("--enable-features=UseOzonePlatform,WaylandWindowDecorations" "--ozone-platform=wayland" "--enable-wayland-ime" "--wayland-text-input-version=3")
+  ELECTRON_ARGS+=("--enable-features=UseOzonePlatform,WaylandWindowDecorations,GlobalShortcutsPortal")
+  ELECTRON_ARGS+=("--ozone-platform=wayland")
+  ELECTRON_ARGS+=("--enable-wayland-ime")
+  ELECTRON_ARGS+=("--wayland-text-input-version=3")
+else
+  # X11 session - ensure native window decorations
+  echo "AppRun: X11 session detected, enabling native window decorations."
 fi
 
-# Change to the application resources directory (where app.asar is)
-cd "\$APPDIR/usr/lib" || exit 1
+# Force disable custom titlebar for all sessions
+ELECTRON_ARGS+=("--disable-features=CustomTitlebar")
+# Try to force native frame
+export ELECTRON_USE_SYSTEM_TITLE_BAR=1
 
-# Define log file path in user's home directory
-LOG_FILE="\$HOME/claude-desktop-launcher.log"
+# Define log file path following XDG Base Directory specification
+LOG_DIR="\${XDG_CACHE_HOME:-\$HOME/.cache}/claude-desktop-debian"
+mkdir -p "\$LOG_DIR"
+LOG_FILE="\$LOG_DIR/launcher.log"
 
 # Change to HOME directory before exec'ing Electron to avoid CWD permission issues
 cd "\$HOME" || exit 1
 
 # Execute Electron with app path, flags, and script arguments passed to AppRun
-# Redirect stdout and stderr to the log file (append)
-echo "AppRun: Executing \$ELECTRON_EXEC \${ELECTRON_ARGS[@]} \$@ >> \$LOG_FILE 2>&1"
-exec "\$ELECTRON_EXEC" "\${ELECTRON_ARGS[@]}" "\$@" >> "\$LOG_FILE" 2>&1
+# Redirect stdout and stderr to the log file (reset on each launch)
+echo "AppRun: Executing \$ELECTRON_EXEC \${ELECTRON_ARGS[@]} \$@ > \$LOG_FILE 2>&1"
+exec "\$ELECTRON_EXEC" "\${ELECTRON_ARGS[@]}" "\$@" > "\$LOG_FILE" 2>&1
 EOF
 chmod +x "$APPDIR_PATH/AppRun"
-echo "✓ AppRun script created (with logging to \$HOME/claude-desktop-launcher.log, --no-sandbox, and CWD set to \$HOME)"
+echo "✓ AppRun script created (with logging to \$XDG_CACHE_HOME/claude-desktop-debian/launcher.log, --no-sandbox, and CWD set to \$HOME)"
 
 # --- Create Desktop Entry (Bundled inside AppDir) ---
 echo "📝 Creating bundled desktop entry..."
@@ -270,15 +287,60 @@ echo "📦 Building AppImage..."
 OUTPUT_FILENAME="${PACKAGE_NAME}-${VERSION}-${ARCHITECTURE}.AppImage"
 OUTPUT_PATH="$WORK_DIR/$OUTPUT_FILENAME"
 
-# Execute appimagetool
-# Export ARCH instead of using env
-export ARCH="$ARCHITECTURE"
-echo "Using ARCH=$ARCH" # Debug output
-if "$APPIMAGETOOL_PATH" "$APPDIR_PATH" "$OUTPUT_PATH"; then
-    echo "✓ AppImage built successfully: $OUTPUT_PATH"
+# --- Prepare Update Information (GitHub Actions only) ---
+# Check if running in GitHub Actions workflow
+if [ "$GITHUB_ACTIONS" = "true" ]; then
+    echo "🔄 Running in GitHub Actions - embedding update information for automatic updates..."
+    
+    # Check if zsyncmake is available (required for generating .zsync files)
+    if ! command -v zsyncmake &> /dev/null; then
+        echo "⚠️ zsyncmake not found. Installing zsync package for .zsync file generation..."
+        if command -v apt-get &> /dev/null; then
+            sudo apt-get update && sudo apt-get install -y zsync
+        elif command -v dnf &> /dev/null; then
+            sudo dnf install -y zsync
+        elif command -v zypper &> /dev/null; then
+            sudo zypper install -y zsync
+        else
+            echo "⚠️ Cannot install zsync automatically. .zsync files may not be generated."
+        fi
+    fi
+
+    # Format: gh-releases-zsync|<username>|<repository>|<tag>|<filename-pattern>
+    # Using 'latest' tag to always point to the most recent release
+    UPDATE_INFO="gh-releases-zsync|aaddrick|claude-desktop-debian|latest|claude-desktop-*-${ARCHITECTURE}.AppImage.zsync"
+    echo "Update info: $UPDATE_INFO"
+
+    # Execute appimagetool with update information
+    export ARCH="$ARCHITECTURE"
+    echo "Using ARCH=$ARCH" # Debug output
+    if "$APPIMAGETOOL_PATH" --updateinformation "$UPDATE_INFO" "$APPDIR_PATH" "$OUTPUT_PATH"; then
+        echo "✓ AppImage built successfully with embedded update info: $OUTPUT_PATH"
+        # Check if zsync file was generated
+        ZSYNC_FILE="${OUTPUT_PATH}.zsync"
+        if [ -f "$ZSYNC_FILE" ]; then
+            echo "✓ zsync file generated: $ZSYNC_FILE"
+            echo "📤 zsync file will be included in release artifacts"
+        else
+            echo "⚠️ zsync file not generated (zsyncmake may not be installed)"
+        fi
+    else
+        echo "❌ Failed to build AppImage using $APPIMAGETOOL_PATH"
+        exit 1
+    fi
 else
-    echo "❌ Failed to build AppImage using $APPIMAGETOOL_PATH"
-    exit 1
+    echo "🏠 Running locally - building AppImage without update information"
+    echo "   (Update info and zsync files are only generated in GitHub Actions for releases)"
+    
+    # Execute appimagetool without update information
+    export ARCH="$ARCHITECTURE"
+    echo "Using ARCH=$ARCH" # Debug output
+    if "$APPIMAGETOOL_PATH" "$APPDIR_PATH" "$OUTPUT_PATH"; then
+        echo "✓ AppImage built successfully: $OUTPUT_PATH"
+    else
+        echo "❌ Failed to build AppImage using $APPIMAGETOOL_PATH"
+        exit 1
+    fi
 fi
 
 echo "--- AppImage Build Finished ---"
