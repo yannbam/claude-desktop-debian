@@ -80,7 +80,7 @@ MAINTAINER="Claude Desktop Linux Maintainers"
 DESCRIPTION="Claude Desktop for Linux"
 PROJECT_ROOT="$(pwd)" WORK_DIR="$PROJECT_ROOT/build" APP_STAGING_DIR="$WORK_DIR/electron-app" VERSION="" 
 echo -e "\033[1;36m--- Argument Parsing ---\033[0m"
-BUILD_FORMAT="deb"    CLEANUP_ACTION="no"  TEST_FLAGS_MODE=false  SKIP_DOWNLOAD=false
+BUILD_FORMAT="deb"    CLEANUP_ACTION="no"  TEST_FLAGS_MODE=false  SKIP_DOWNLOAD=false  REPACK_ONLY=false
 while [[ $# -gt 0 ]]; do
     key="$1"
     case $key in
@@ -102,11 +102,16 @@ while [[ $# -gt 0 ]]; do
         SKIP_DOWNLOAD=true
         shift # past argument
         ;;
+        -r|--repack-only)
+        REPACK_ONLY=true
+        shift # past argument
+        ;;
         -h|--help)
-        echo "Usage: $0 [--build deb|appimage] [--clean yes|no] [--skip-download] [--test-flags]"
+        echo "Usage: $0 [--build deb|appimage] [--clean yes|no] [--skip-download] [--repack-only] [--test-flags]"
         echo "  --build: Specify the build format (deb or appimage). Default: deb"
         echo "  --clean: Specify whether to clean intermediate build files (yes or no). Default: no"
         echo "  --skip-download, -s: Skip downloading the installer if it already exists in build/"
+        echo "  --repack-only, -r: Skip download and extraction, repack asar from existing app.asar.contents and build package"
         echo "  --test-flags: Parse flags, print results, and exit without building."
         exit 0
         ;;
@@ -131,6 +136,7 @@ fi
 echo "Selected build format: $BUILD_FORMAT"
 echo "Cleanup intermediate files: $CLEANUP_ACTION"
 echo "Skip download: $SKIP_DOWNLOAD"
+echo "Repack only: $REPACK_ONLY"
 
 PERFORM_CLEANUP=false
 if [ "$CLEANUP_ACTION" = "yes" ]; then
@@ -144,6 +150,8 @@ if [ "$TEST_FLAGS_MODE" = true ]; then
     # Target Architecture is implicitly detected now
     echo "Build Format: $BUILD_FORMAT"
     echo "Clean Action: $CLEANUP_ACTION"
+    echo "Skip Download: $SKIP_DOWNLOAD"
+    echo "Repack Only: $REPACK_ONLY"
     echo "Exiting without build."
     exit 0
 fi
@@ -343,6 +351,50 @@ fi
 echo "Using Electron module path: $CHOSEN_ELECTRON_MODULE_PATH"
 echo "Using asar executable: $ASAR_EXEC"
 
+# --- Repack-only mode: skip download, extraction, and patching ---
+if [ "$REPACK_ONLY" = true ]; then
+    echo -e "\033[1;36m--- Repack-Only Mode ---\033[0m"
+
+    # Validate that app.asar.contents exists
+    if [ ! -d "$APP_STAGING_DIR/app.asar.contents" ]; then
+        echo "❌ Repack-only mode requires existing app.asar.contents directory"
+        echo "   Expected: $APP_STAGING_DIR/app.asar.contents"
+        echo "   Run a full build first, then modify files and use --repack-only"
+        exit 1
+    fi
+    echo "✓ Found existing app.asar.contents"
+
+    # Read VERSION from stored file
+    if [ ! -f "$WORK_DIR/.claude-version" ]; then
+        echo "❌ Repack-only mode requires version file from previous build"
+        echo "   Expected: $WORK_DIR/.claude-version"
+        echo "   Run a full build first to generate this file"
+        exit 1
+    fi
+    VERSION=$(cat "$WORK_DIR/.claude-version")
+    echo "✓ Using stored version: $VERSION"
+
+    # Jump to repacking
+    echo "⏭️  Skipping download, extraction, and patching..."
+    cd "$APP_STAGING_DIR"
+
+    echo "📦 Repacking app.asar from modified contents..."
+    "$ASAR_EXEC" pack app.asar.contents app.asar
+    echo "✓ app.asar repacked"
+
+    # Skip to packaging (jump past the normal build flow)
+    cd "$PROJECT_ROOT"
+    echo -e "\033[1;36m--- End Repack-Only Mode ---\033[0m"
+
+    # Continue to packaging section (the rest of the script handles this)
+    # We need to skip the download/extraction/patching sections below
+else
+    # Normal build flow continues below
+    :
+fi
+
+# Only run download/extraction/patching if NOT in repack-only mode
+if [ "$REPACK_ONLY" = false ]; then
 
 echo -e "\033[1;36m--- Download the latest Claude executable ---\033[0m"
 CLAUDE_EXE_PATH="$WORK_DIR/$CLAUDE_EXE_FILENAME"
@@ -378,6 +430,8 @@ if [ -z "$VERSION" ]; then
     cd "$PROJECT_ROOT" && exit 1
 fi
 echo "✓ Detected Claude version: $VERSION"
+# Store VERSION for potential repack-only runs
+echo "$VERSION" > "$WORK_DIR/.claude-version"
 
 if ! 7z x -y "$NUPKG_PATH_RELATIVE"; then     echo "❌ Failed to extract nupkg"
     cd "$PROJECT_ROOT" && exit 1
@@ -737,6 +791,8 @@ fi
 echo "✓ app.asar processed and staged in $APP_STAGING_DIR"
 
 cd "$PROJECT_ROOT"
+
+fi  # End of: if [ "$REPACK_ONLY" = false ]
 
 echo -e "\033[1;36m--- Call Packaging Script ---\033[0m"
 FINAL_OUTPUT_PATH="" FINAL_DESKTOP_FILE_PATH="" 
