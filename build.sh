@@ -80,7 +80,7 @@ MAINTAINER="Claude Desktop Linux Maintainers"
 DESCRIPTION="Claude Desktop for Linux"
 PROJECT_ROOT="$(pwd)" WORK_DIR="$PROJECT_ROOT/build" APP_STAGING_DIR="$WORK_DIR/electron-app" VERSION="" 
 echo -e "\033[1;36m--- Argument Parsing ---\033[0m"
-BUILD_FORMAT="deb"    CLEANUP_ACTION="no"  TEST_FLAGS_MODE=false  SKIP_DOWNLOAD=false  REPACK_ONLY=false
+BUILD_FORMAT="deb"    CLEANUP_ACTION="no"  TEST_FLAGS_MODE=false  SKIP_DOWNLOAD=false  REPACK_ONLY=false  USE_DMG=false
 while [[ $# -gt 0 ]]; do
     key="$1"
     case $key in
@@ -106,12 +106,17 @@ while [[ $# -gt 0 ]]; do
         REPACK_ONLY=true
         shift # past argument
         ;;
+        -d|--use-dmg)
+        USE_DMG=true
+        shift # past argument
+        ;;
         -h|--help)
-        echo "Usage: $0 [--build deb|appimage] [--clean yes|no] [--skip-download] [--repack-only] [--test-flags]"
+        echo "Usage: $0 [--build deb|appimage] [--clean yes|no] [--skip-download] [--repack-only] [--use-dmg] [--test-flags]"
         echo "  --build: Specify the build format (deb or appimage). Default: deb"
         echo "  --clean: Specify whether to clean intermediate build files (yes or no). Default: no"
         echo "  --skip-download, -s: Skip downloading the installer if it already exists in build/"
         echo "  --repack-only, -r: Skip download and extraction, repack asar from existing app.asar.contents and build package"
+        echo "  --use-dmg, -d: Use macOS Claude.dmg from build/ instead of downloading Windows .exe"
         echo "  --test-flags: Parse flags, print results, and exit without building."
         exit 0
         ;;
@@ -137,10 +142,17 @@ echo "Selected build format: $BUILD_FORMAT"
 echo "Cleanup intermediate files: $CLEANUP_ACTION"
 echo "Skip download: $SKIP_DOWNLOAD"
 echo "Repack only: $REPACK_ONLY"
+echo "Use DMG source: $USE_DMG"
 
 PERFORM_CLEANUP=false
 if [ "$CLEANUP_ACTION" = "yes" ]; then
     PERFORM_CLEANUP=true
+fi
+
+# Add -mac suffix to package name when building from DMG
+if [ "$USE_DMG" = true ]; then
+    PACKAGE_NAME="claude-desktop-mac"
+    echo "Package name set to: $PACKAGE_NAME (DMG source)"
 fi
 echo -e "\033[1;36m--- End Argument Parsing ---\033[0m"
 
@@ -152,6 +164,7 @@ if [ "$TEST_FLAGS_MODE" = true ]; then
     echo "Clean Action: $CLEANUP_ACTION"
     echo "Skip Download: $SKIP_DOWNLOAD"
     echo "Repack Only: $REPACK_ONLY"
+    echo "Use DMG: $USE_DMG"
     echo "Exiting without build."
     exit 0
 fi
@@ -169,9 +182,17 @@ check_command() {
 
 echo "Checking dependencies..."
 DEPS_TO_INSTALL=""
-COMMON_DEPS="p7zip wget wrestool icotool convert"
+# Base dependencies for all builds
+BASE_DEPS="p7zip convert"
+# Source-specific dependencies: DMG uses icns2png, EXE uses wrestool/icotool
+if [ "$USE_DMG" = true ]; then
+    SOURCE_DEPS="icns2png"
+else
+    SOURCE_DEPS="wget wrestool icotool"
+fi
+COMMON_DEPS="$BASE_DEPS $SOURCE_DEPS"
 DEB_DEPS="dpkg-deb"
-APPIMAGE_DEPS="" 
+APPIMAGE_DEPS=""
 ALL_DEPS_TO_CHECK="$COMMON_DEPS"
 if [ "$BUILD_FORMAT" = "deb" ]; then
     ALL_DEPS_TO_CHECK="$ALL_DEPS_TO_CHECK $DEB_DEPS"
@@ -185,6 +206,7 @@ for cmd in $ALL_DEPS_TO_CHECK; do
             "p7zip") DEPS_TO_INSTALL="$DEPS_TO_INSTALL p7zip-full" ;;
             "wget") DEPS_TO_INSTALL="$DEPS_TO_INSTALL wget" ;;
             "wrestool"|"icotool") DEPS_TO_INSTALL="$DEPS_TO_INSTALL icoutils" ;;
+            "icns2png") DEPS_TO_INSTALL="$DEPS_TO_INSTALL icnsutils" ;;
             "convert") DEPS_TO_INSTALL="$DEPS_TO_INSTALL imagemagick" ;;
             "dpkg-deb") DEPS_TO_INSTALL="$DEPS_TO_INSTALL dpkg-dev" ;;
         esac
@@ -396,51 +418,121 @@ fi
 # Only run download/extraction/patching if NOT in repack-only mode
 if [ "$REPACK_ONLY" = false ]; then
 
-echo -e "\033[1;36m--- Download the latest Claude executable ---\033[0m"
-CLAUDE_EXE_PATH="$WORK_DIR/$CLAUDE_EXE_FILENAME"
-if [ "$SKIP_DOWNLOAD" = true ] && [ -f "$CLAUDE_EXE_PATH" ]; then
-    echo "⏭️  Skipping download (--skip-download flag set and $CLAUDE_EXE_FILENAME exists)"
-else
-    echo "📥 Downloading Claude Desktop installer for $ARCHITECTURE..."
-    if ! wget -O "$CLAUDE_EXE_PATH" "$CLAUDE_DOWNLOAD_URL"; then
-        echo "❌ Failed to download Claude Desktop installer from $CLAUDE_DOWNLOAD_URL"
-        exit 1
-    fi
-    echo "✓ Download complete: $CLAUDE_EXE_FILENAME"
-fi
-
-echo "📦 Extracting resources from $CLAUDE_EXE_FILENAME into separate directory..."
+# --- Source Extraction (DMG or EXE) ---
+# This section extracts app.asar and resources from either macOS DMG or Windows EXE
 CLAUDE_EXTRACT_DIR="$WORK_DIR/claude-extract"
 mkdir -p "$CLAUDE_EXTRACT_DIR"
-if ! 7z x -y "$CLAUDE_EXE_PATH" -o"$CLAUDE_EXTRACT_DIR"; then     echo "❌ Failed to extract installer"
-    cd "$PROJECT_ROOT" && exit 1
+
+if [ "$USE_DMG" = true ]; then
+    # ===================== DMG SOURCE =====================
+    echo -e "\033[1;36m--- Extract from macOS DMG ---\033[0m"
+    CLAUDE_DMG_PATH="$WORK_DIR/Claude.dmg"
+
+    if [ ! -f "$CLAUDE_DMG_PATH" ]; then
+        echo "❌ Claude.dmg not found in build/ directory"
+        echo "   Please download the macOS version and place it at: $CLAUDE_DMG_PATH"
+        exit 1
+    fi
+    echo "✓ Found Claude.dmg: $(du -h "$CLAUDE_DMG_PATH" | cut -f1)"
+
+    echo "📦 Extracting resources from Claude.dmg..."
+    # 7z returns exit code 1 for warnings (like ignored symlinks in DMG)
+    # We check for critical files afterward instead of relying on exit code
+    7z x -y "$CLAUDE_DMG_PATH" -o"$CLAUDE_EXTRACT_DIR" || true
+
+    # macOS app bundle paths
+    APP_BUNDLE="$CLAUDE_EXTRACT_DIR/Claude/Claude.app/Contents"
+    RESOURCES_DIR="$APP_BUNDLE/Resources"
+
+    # Verify extraction succeeded by checking critical files
+    if [ ! -d "$APP_BUNDLE" ]; then
+        echo "❌ DMG extraction failed - app bundle not found at $APP_BUNDLE"
+        cd "$PROJECT_ROOT" && exit 1
+    fi
+    if [ ! -f "$RESOURCES_DIR/app.asar" ]; then
+        echo "❌ DMG extraction failed - app.asar not found"
+        cd "$PROJECT_ROOT" && exit 1
+    fi
+    echo "✓ DMG extracted successfully"
+
+    # Extract version from Info.plist
+    INFO_PLIST="$APP_BUNDLE/Info.plist"
+    if [ ! -f "$INFO_PLIST" ]; then
+        echo "❌ Info.plist not found at $INFO_PLIST"
+        cd "$PROJECT_ROOT" && exit 1
+    fi
+    VERSION=$(grep -A1 "CFBundleShortVersionString" "$INFO_PLIST" | grep -oP '(?<=<string>)[^<]+')
+    if [ -z "$VERSION" ]; then
+        echo "❌ Could not extract version from Info.plist"
+        cd "$PROJECT_ROOT" && exit 1
+    fi
+    echo "✓ Detected Claude version: $VERSION (from Info.plist)"
+    echo "$VERSION" > "$WORK_DIR/.claude-version"
+
+    # Copy app.asar and unpacked resources
+    echo "⚙️ Processing app.asar from macOS bundle..."
+    cp "$RESOURCES_DIR/app.asar" "$APP_STAGING_DIR/"
+    cp -a "$RESOURCES_DIR/app.asar.unpacked" "$APP_STAGING_DIR/"
+
+    # Store paths for later use (icons, locales)
+    CLAUDE_RESOURCES_SRC="$RESOURCES_DIR"
+    ICON_SOURCE="dmg"
+
+else
+    # ===================== EXE SOURCE =====================
+    echo -e "\033[1;36m--- Download/Extract Windows EXE ---\033[0m"
+    CLAUDE_EXE_PATH="$WORK_DIR/$CLAUDE_EXE_FILENAME"
+
+    if [ "$SKIP_DOWNLOAD" = true ] && [ -f "$CLAUDE_EXE_PATH" ]; then
+        echo "⏭️  Skipping download (--skip-download flag set and $CLAUDE_EXE_FILENAME exists)"
+    else
+        echo "📥 Downloading Claude Desktop installer for $ARCHITECTURE..."
+        if ! wget -O "$CLAUDE_EXE_PATH" "$CLAUDE_DOWNLOAD_URL"; then
+            echo "❌ Failed to download Claude Desktop installer from $CLAUDE_DOWNLOAD_URL"
+            exit 1
+        fi
+        echo "✓ Download complete: $CLAUDE_EXE_FILENAME"
+    fi
+
+    echo "📦 Extracting resources from $CLAUDE_EXE_FILENAME..."
+    if ! 7z x -y "$CLAUDE_EXE_PATH" -o"$CLAUDE_EXTRACT_DIR"; then
+        echo "❌ Failed to extract installer"
+        cd "$PROJECT_ROOT" && exit 1
+    fi
+
+    cd "$CLAUDE_EXTRACT_DIR"
+    NUPKG_PATH_RELATIVE=$(find . -maxdepth 1 -name "AnthropicClaude-*.nupkg" | head -1)
+    if [ -z "$NUPKG_PATH_RELATIVE" ]; then
+        echo "❌ Could not find AnthropicClaude nupkg file in $CLAUDE_EXTRACT_DIR"
+        cd "$PROJECT_ROOT" && exit 1
+    fi
+    echo "Found nupkg: $NUPKG_PATH_RELATIVE"
+
+    VERSION=$(echo "$NUPKG_PATH_RELATIVE" | LC_ALL=C grep -oP 'AnthropicClaude-\K[0-9]+\.[0-9]+\.[0-9]+(?=-full|-arm64-full)')
+    if [ -z "$VERSION" ]; then
+        echo "❌ Could not extract version from nupkg filename: $NUPKG_PATH_RELATIVE"
+        cd "$PROJECT_ROOT" && exit 1
+    fi
+    echo "✓ Detected Claude version: $VERSION"
+    echo "$VERSION" > "$WORK_DIR/.claude-version"
+
+    if ! 7z x -y "$NUPKG_PATH_RELATIVE"; then
+        echo "❌ Failed to extract nupkg"
+        cd "$PROJECT_ROOT" && exit 1
+    fi
+    echo "✓ Resources extracted from nupkg"
+
+    # Copy app.asar and unpacked resources
+    echo "⚙️ Processing app.asar from Windows installer..."
+    cp "$CLAUDE_EXTRACT_DIR/lib/net45/resources/app.asar" "$APP_STAGING_DIR/"
+    cp -a "$CLAUDE_EXTRACT_DIR/lib/net45/resources/app.asar.unpacked" "$APP_STAGING_DIR/"
+
+    # Store paths for later use (icons, locales)
+    CLAUDE_RESOURCES_SRC="$CLAUDE_EXTRACT_DIR/lib/net45/resources"
+    ICON_SOURCE="exe"
 fi
 
-cd "$CLAUDE_EXTRACT_DIR" # Change into the extract dir to find files
-NUPKG_PATH_RELATIVE=$(find . -maxdepth 1 -name "AnthropicClaude-*.nupkg" | head -1)
-if [ -z "$NUPKG_PATH_RELATIVE" ]; then
-    echo "❌ Could not find AnthropicClaude nupkg file in $CLAUDE_EXTRACT_DIR"
-    cd "$PROJECT_ROOT" && exit 1
-fi
-NUPKG_PATH="$CLAUDE_EXTRACT_DIR/$NUPKG_PATH_RELATIVE" echo "Found nupkg: $NUPKG_PATH_RELATIVE (in $CLAUDE_EXTRACT_DIR)"
-
-VERSION=$(echo "$NUPKG_PATH_RELATIVE" | LC_ALL=C grep -oP 'AnthropicClaude-\K[0-9]+\.[0-9]+\.[0-9]+(?=-full|-arm64-full)')
-if [ -z "$VERSION" ]; then
-    echo "❌ Could not extract version from nupkg filename: $NUPKG_PATH_RELATIVE"
-    cd "$PROJECT_ROOT" && exit 1
-fi
-echo "✓ Detected Claude version: $VERSION"
-# Store VERSION for potential repack-only runs
-echo "$VERSION" > "$WORK_DIR/.claude-version"
-
-if ! 7z x -y "$NUPKG_PATH_RELATIVE"; then     echo "❌ Failed to extract nupkg"
-    cd "$PROJECT_ROOT" && exit 1
-fi
-echo "✓ Resources extracted from nupkg"
-
-echo "⚙️ Processing app.asar..."
-cp "$CLAUDE_EXTRACT_DIR/lib/net45/resources/app.asar" "$APP_STAGING_DIR/"
-cp -a "$CLAUDE_EXTRACT_DIR/lib/net45/resources/app.asar.unpacked" "$APP_STAGING_DIR/"
+echo -e "\033[1;36m--- Patch app.asar ---\033[0m"
 cd "$APP_STAGING_DIR"
 "$ASAR_EXEC" extract app.asar app.asar.contents
 
@@ -539,8 +631,8 @@ console.log('Updated package.json main to frame-fix-entry.js');
 "
 
 echo "Creating stub native module..."
-cat > app.asar.contents/node_modules/claude-native/index.js << 'EOF'
-// Stub implementation of claude-native for Linux
+# Create stub in both possible locations (Windows uses claude-native, macOS uses @ant/claude-native)
+STUB_CONTENT='// Stub implementation of claude-native for Linux
 const KeyboardKey = { Backspace: 43, Tab: 280, Enter: 261, Shift: 272, Control: 61, Alt: 40, CapsLock: 56, Escape: 85, Space: 276, PageUp: 251, PageDown: 250, End: 83, Home: 154, LeftArrow: 175, UpArrow: 282, RightArrow: 262, DownArrow: 81, Delete: 79, Meta: 187 };
 Object.freeze(KeyboardKey);
 
@@ -549,37 +641,45 @@ class AuthRequest {
   static isAvailable() {
     return false;
   }
-  
+
   async start(url, scheme, windowHandle) {
-    throw new Error('AuthRequest not available on Linux');
+    throw new Error("AuthRequest not available on Linux");
   }
-  
+
   cancel() {
     // no-op
   }
 }
 
-module.exports = { 
-  getWindowsVersion: () => "10.0.0", 
-  setWindowEffect: () => {}, 
-  removeWindowEffect: () => {}, 
-  getIsMaximized: () => false, 
-  flashFrame: () => {}, 
-  clearFlashFrame: () => {}, 
-  showNotification: () => {}, 
-  setProgressBar: () => {}, 
-  clearProgressBar: () => {}, 
-  setOverlayIcon: () => {}, 
-  clearOverlayIcon: () => {}, 
+module.exports = {
+  getWindowsVersion: () => "10.0.0",
+  setWindowEffect: () => {},
+  removeWindowEffect: () => {},
+  getIsMaximized: () => false,
+  flashFrame: () => {},
+  clearFlashFrame: () => {},
+  showNotification: () => {},
+  setProgressBar: () => {},
+  clearProgressBar: () => {},
+  setOverlayIcon: () => {},
+  clearOverlayIcon: () => {},
   KeyboardKey,
   AuthRequest
-};
-EOF
+};'
+
+# Windows path: node_modules/claude-native
+mkdir -p app.asar.contents/node_modules/claude-native
+echo "$STUB_CONTENT" > app.asar.contents/node_modules/claude-native/index.js
+
+# macOS path: node_modules/@ant/claude-native
+mkdir -p app.asar.contents/node_modules/@ant/claude-native
+echo "$STUB_CONTENT" > app.asar.contents/node_modules/@ant/claude-native/index.js
+echo "✓ Native module stubs created"
 
 mkdir -p app.asar.contents/resources
 mkdir -p app.asar.contents/resources/i18n
 
-cp "$CLAUDE_EXTRACT_DIR/lib/net45/resources/"*-*.json app.asar.contents/resources/i18n/
+cp "$CLAUDE_RESOURCES_SRC/"*-*.json app.asar.contents/resources/i18n/
 
 echo "##############################################################"
 echo "Removing "'!'" from 'if ("'!'"isWindows && isMainWindow) return null;'"
@@ -680,43 +780,11 @@ echo "##############################################################"
 
 "$ASAR_EXEC" pack app.asar.contents app.asar
 
+# Create stub native modules in unpacked directory (both paths)
 mkdir -p "$APP_STAGING_DIR/app.asar.unpacked/node_modules/claude-native"
-cat > "$APP_STAGING_DIR/app.asar.unpacked/node_modules/claude-native/index.js" << 'EOF'
-// Stub implementation of claude-native for Linux
-const KeyboardKey = { Backspace: 43, Tab: 280, Enter: 261, Shift: 272, Control: 61, Alt: 40, CapsLock: 56, Escape: 85, Space: 276, PageUp: 251, PageDown: 250, End: 83, Home: 154, LeftArrow: 175, UpArrow: 282, RightArrow: 262, DownArrow: 81, Delete: 79, Meta: 187 };
-Object.freeze(KeyboardKey);
-
-// AuthRequest stub - not available on Linux, will cause fallback to system browser
-class AuthRequest {
-  static isAvailable() {
-    return false;
-  }
-  
-  async start(url, scheme, windowHandle) {
-    throw new Error('AuthRequest not available on Linux');
-  }
-  
-  cancel() {
-    // no-op
-  }
-}
-
-module.exports = { 
-  getWindowsVersion: () => "10.0.0", 
-  setWindowEffect: () => {}, 
-  removeWindowEffect: () => {}, 
-  getIsMaximized: () => false, 
-  flashFrame: () => {}, 
-  clearFlashFrame: () => {}, 
-  showNotification: () => {}, 
-  setProgressBar: () => {}, 
-  clearProgressBar: () => {}, 
-  setOverlayIcon: () => {}, 
-  clearOverlayIcon: () => {}, 
-  KeyboardKey,
-  AuthRequest
-};
-EOF
+echo "$STUB_CONTENT" > "$APP_STAGING_DIR/app.asar.unpacked/node_modules/claude-native/index.js"
+mkdir -p "$APP_STAGING_DIR/app.asar.unpacked/node_modules/@ant/claude-native"
+echo "$STUB_CONTENT" > "$APP_STAGING_DIR/app.asar.unpacked/node_modules/@ant/claude-native/index.js"
 
 echo "Copying chosen electron installation to staging area..."
 mkdir -p "$APP_STAGING_DIR/node_modules/"
@@ -744,48 +812,72 @@ else
 fi
 
 echo -e "\033[1;36m--- Icon Processing ---\033[0m"
-# Extract application icons from Windows executable
 cd "$CLAUDE_EXTRACT_DIR"
-EXE_RELATIVE_PATH="lib/net45/claude.exe"
-if [ ! -f "$EXE_RELATIVE_PATH" ]; then
-    echo "❌ Cannot find claude.exe at expected path within extraction dir: $CLAUDE_EXTRACT_DIR/$EXE_RELATIVE_PATH"
-    cd "$PROJECT_ROOT" && exit 1
-fi
-echo "🎨 Extracting application icons from $EXE_RELATIVE_PATH..."
-if ! wrestool -x -t 14 "$EXE_RELATIVE_PATH" -o claude.ico; then
-    echo "❌ Failed to extract icons from exe"
-    cd "$PROJECT_ROOT" && exit 1
-fi
 
-if ! icotool -x claude.ico; then
-    echo "❌ Failed to convert icons"
-    cd "$PROJECT_ROOT" && exit 1
+if [ "$ICON_SOURCE" = "dmg" ]; then
+    # Extract icons from macOS .icns file
+    ICNS_FILE="$CLAUDE_RESOURCES_SRC/electron.icns"
+    if [ ! -f "$ICNS_FILE" ]; then
+        echo "❌ Cannot find electron.icns at: $ICNS_FILE"
+        cd "$PROJECT_ROOT" && exit 1
+    fi
+    echo "🎨 Extracting application icons from electron.icns..."
+    if ! icns2png -x "$ICNS_FILE" -o "$WORK_DIR/"; then
+        echo "❌ Failed to extract icons from icns"
+        cd "$PROJECT_ROOT" && exit 1
+    fi
+    # Rename icns output to match expected naming (electron_NxN.png -> claude_N_NxNx32.png)
+    for f in "$WORK_DIR"/electron_*.png; do
+        if [ -f "$f" ]; then
+            # Extract dimensions from filename like electron_256x256x32.png
+            basename_f=$(basename "$f")
+            # Rename to claude_* pattern for consistency with packaging scripts
+            newname=$(echo "$basename_f" | sed 's/electron_/claude_/')
+            mv "$f" "$WORK_DIR/$newname"
+        fi
+    done
+    echo "✓ Application icons extracted from icns and copied to $WORK_DIR"
+else
+    # Extract icons from Windows executable
+    EXE_RELATIVE_PATH="lib/net45/claude.exe"
+    if [ ! -f "$EXE_RELATIVE_PATH" ]; then
+        echo "❌ Cannot find claude.exe at expected path: $CLAUDE_EXTRACT_DIR/$EXE_RELATIVE_PATH"
+        cd "$PROJECT_ROOT" && exit 1
+    fi
+    echo "🎨 Extracting application icons from $EXE_RELATIVE_PATH..."
+    if ! wrestool -x -t 14 "$EXE_RELATIVE_PATH" -o claude.ico; then
+        echo "❌ Failed to extract icons from exe"
+        cd "$PROJECT_ROOT" && exit 1
+    fi
+    if ! icotool -x claude.ico; then
+        echo "❌ Failed to convert icons"
+        cd "$PROJECT_ROOT" && exit 1
+    fi
+    cp claude_*.png "$WORK_DIR/"
+    echo "✓ Application icons extracted and copied to $WORK_DIR"
 fi
-cp claude_*.png "$WORK_DIR/"
-echo "✓ Application icons extracted and copied to $WORK_DIR"
 
 cd "$PROJECT_ROOT"
 
 # Copy tray icon files to Electron resources directory for runtime access
-CLAUDE_LOCALE_SRC="$CLAUDE_EXTRACT_DIR/lib/net45/resources"
 echo "🖼️  Copying tray icon files to Electron resources directory..."
-if [ -d "$CLAUDE_LOCALE_SRC" ]; then
+if [ -d "$CLAUDE_RESOURCES_SRC" ]; then
     # Tray icons must be in filesystem (not inside asar) for Electron Tray API to access them
-    cp "$CLAUDE_LOCALE_SRC/Tray"* "$ELECTRON_RESOURCES_DEST/" 2>/dev/null || echo "⚠️  Warning: No tray icon files found at $CLAUDE_LOCALE_SRC/Tray*"
+    cp "$CLAUDE_RESOURCES_SRC/Tray"* "$ELECTRON_RESOURCES_DEST/" 2>/dev/null || echo "⚠️  Warning: No tray icon files found at $CLAUDE_RESOURCES_SRC/Tray*"
     echo "✓ Tray icon files copied to Electron resources directory"
 else
-    echo "⚠️  Warning: Claude resources directory not found at $CLAUDE_LOCALE_SRC"
+    echo "⚠️  Warning: Claude resources directory not found at $CLAUDE_RESOURCES_SRC"
 fi
 echo -e "\033[1;36m--- End Icon Processing ---\033[0m"
 
 # Copy Claude locale JSON files to Electron resources directory where they're expected
 echo "Copying Claude locale JSON files to Electron resources directory..."
-if [ -d "$CLAUDE_LOCALE_SRC" ]; then
+if [ -d "$CLAUDE_RESOURCES_SRC" ]; then
     # Copy Claude's locale JSON files to the Electron resources directory
-    cp "$CLAUDE_LOCALE_SRC/"*-*.json "$ELECTRON_RESOURCES_DEST/"
+    cp "$CLAUDE_RESOURCES_SRC/"*-*.json "$ELECTRON_RESOURCES_DEST/"
     echo "✓ Claude locale JSON files copied to Electron resources directory"
 else
-    echo "⚠️  Warning: Claude locale source directory not found at $CLAUDE_LOCALE_SRC"
+    echo "⚠️  Warning: Claude locale source directory not found at $CLAUDE_RESOURCES_SRC"
 fi
 
 echo "✓ app.asar processed and staged in $APP_STAGING_DIR"
