@@ -80,7 +80,7 @@ MAINTAINER="Claude Desktop Linux Maintainers"
 DESCRIPTION="Claude Desktop for Linux"
 PROJECT_ROOT="$(pwd)" WORK_DIR="$PROJECT_ROOT/build" APP_STAGING_DIR="$WORK_DIR/electron-app" VERSION="" 
 echo -e "\033[1;36m--- Argument Parsing ---\033[0m"
-BUILD_FORMAT="deb"    CLEANUP_ACTION="no"  TEST_FLAGS_MODE=false  SKIP_DOWNLOAD=false  REPACK_ONLY=false  USE_DMG=false
+BUILD_FORMAT="deb"    CLEANUP_ACTION="no"  TEST_FLAGS_MODE=false  SKIP_DOWNLOAD=false  REPACK_ONLY=false  USE_DMG=false  RUN_PRETTIER=false
 while [[ $# -gt 0 ]]; do
     key="$1"
     case $key in
@@ -110,13 +110,18 @@ while [[ $# -gt 0 ]]; do
         USE_DMG=true
         shift # past argument
         ;;
+        -p|--prettier)
+        RUN_PRETTIER=true
+        shift # past argument
+        ;;
         -h|--help)
-        echo "Usage: $0 [--build deb|appimage] [--clean yes|no] [--skip-download] [--repack-only] [--use-dmg] [--test-flags]"
+        echo "Usage: $0 [--build deb|appimage] [--clean yes|no] [--skip-download] [--repack-only] [--use-dmg] [--prettier] [--test-flags]"
         echo "  --build: Specify the build format (deb or appimage). Default: deb"
         echo "  --clean: Specify whether to clean intermediate build files (yes or no). Default: no"
         echo "  --skip-download, -s: Skip downloading the installer if it already exists in build/"
         echo "  --repack-only, -r: Skip download and extraction, repack asar from existing app.asar.contents and build package"
         echo "  --use-dmg, -d: Use macOS Claude.dmg from build/ instead of downloading Windows .exe"
+        echo "  --prettier, -p: Run prettier on extracted JS files for readability (useful for debugging)"
         echo "  --test-flags: Parse flags, print results, and exit without building."
         exit 0
         ;;
@@ -143,6 +148,7 @@ echo "Cleanup intermediate files: $CLEANUP_ACTION"
 echo "Skip download: $SKIP_DOWNLOAD"
 echo "Repack only: $REPACK_ONLY"
 echo "Use DMG source: $USE_DMG"
+echo "Run prettier: $RUN_PRETTIER"
 
 PERFORM_CLEANUP=false
 if [ "$CLEANUP_ACTION" = "yes" ]; then
@@ -165,6 +171,7 @@ if [ "$TEST_FLAGS_MODE" = true ]; then
     echo "Skip Download: $SKIP_DOWNLOAD"
     echo "Repack Only: $REPACK_ONLY"
     echo "Use DMG: $USE_DMG"
+    echo "Run Prettier: $RUN_PRETTIER"
     echo "Exiting without build."
     exit 0
 fi
@@ -777,6 +784,24 @@ fi
 
 echo "✓ Tray menu handler patched: function=${TRAY_FUNC}, tray_var=${TRAY_VAR}, check_var=${FIRST_CONST}"
 echo "##############################################################"
+
+# Run prettier on patched JS files if requested (after patching, before repack)
+if [ "$RUN_PRETTIER" = true ]; then
+    echo -e "\033[1;36m--- Running Prettier ---\033[0m"
+
+    # Check for global prettier installation
+    if ! command -v prettier &> /dev/null; then
+        echo "❌ prettier not found - please run: npm install -g prettier"
+        exit 1
+    fi
+
+    echo "🎨 Formatting JS files with prettier for readability..."
+    JS_COUNT=$(find app.asar.contents/.vite -name "*.js" -type f | wc -l)
+    echo "Formatting $JS_COUNT JavaScript files..."
+    find app.asar.contents/.vite -name "*.js" -type f -exec prettier --write --parser babel {} \;
+    echo "✓ Prettier formatting complete"
+    echo -e "\033[1;36m--- End Prettier ---\033[0m"
+fi
 
 "$ASAR_EXEC" pack app.asar.contents app.asar
 
