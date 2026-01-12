@@ -3,24 +3,28 @@
  * patch-claude-code-linux.js
  *
  * Patches Claude Desktop's index.js to use the system Claude Code CLI
- * instead of trying to download a native binary.
+ * instead of trying to download a native binary (which doesn't exist for Linux).
  *
- * This is a TEST patch - not integrated into build.sh yet.
+ * Called by build.sh during the build process (PATCH_CLAUDE_CODE=true by default).
  *
  * What it does:
- * 1. Makes getStatus() return Ready on Linux (bypasses binary check)
- * 2. Makes getBinaryPathIfReady() return system cli.js path on Linux
- * 3. Adds --verbose flag to CLI args on Linux for debugging
+ * 1. getStatus() - Returns Ready immediately on Linux (bypasses binary download check)
+ * 2. getBinaryPathIfReady() - Returns system CLI path on Linux
+ * 3. CLI spawn - Adds --verbose flag for debugging
  *
  * Usage:
  *   node patch-claude-code-linux.js <path-to-index.js>
+ *
+ * Environment:
+ *   CLAUDE_CODE_CLI_PATH - Override the default CLI path (optional)
  */
 
 const fs = require('fs');
 const path = require('path');
 
-// Path to system Claude Code CLI
-const CLAUDE_CODE_CLI_PATH = '/home/jan/.claude/local/node_modules/@anthropic-ai/claude-code/cli.js';
+// Path to system Claude Code CLI (can be overridden via environment variable)
+const CLAUDE_CODE_CLI_PATH = process.env.CLAUDE_CODE_CLI_PATH ||
+  '/home/jan/.claude/local/node_modules/@anthropic-ai/claude-code/cli.js';
 
 // Get input file from args
 const inputFile = process.argv[2];
@@ -69,16 +73,15 @@ if (getStatusPattern.test(content)) {
 // =============================================================================
 // PATCH 2: getBinaryPathIfReady() - Return system CLI path on Linux
 // =============================================================================
-// Original:
+// Original (new minified format):
 //   async getBinaryPathIfReady() {
-//     return (await this.binaryExists(this.requiredVersion))
-//       ? this.getBinaryPath(this.requiredVersion)
-//       : null;
+//     return await this.binaryExists(this.requiredVersion) ? this.getBinaryPath(this.requiredVersion) : null
 //   }
 //
 // We want to return the system CLI path on Linux instead of null
 
-const getBinaryPathPattern = /async getBinaryPathIfReady\(\)\s*\{\s*return\s*\(await this\.binaryExists\(this\.requiredVersion\)\)\s*\?\s*this\.getBinaryPath\(this\.requiredVersion\)\s*:\s*null;?\s*\}/;
+// Pattern handles both old (with parens) and new (without parens) formats
+const getBinaryPathPattern = /async getBinaryPathIfReady\(\)\s*\{\s*return\s*\(?await this\.binaryExists\(this\.requiredVersion\)\)?\s*\?\s*this\.getBinaryPath\(this\.requiredVersion\)\s*:\s*null;?\s*\}/;
 const getBinaryPathReplacement = `async getBinaryPathIfReady() {
     // LINUX PATCH: Return system CLI path on Linux
     if (process.platform === "linux") {
@@ -86,9 +89,7 @@ const getBinaryPathReplacement = `async getBinaryPathIfReady() {
       ee.info(\`[CCD] Using system CLI on Linux: \${linuxCliPath}\`);
       return linuxCliPath;
     }
-    return (await this.binaryExists(this.requiredVersion))
-      ? this.getBinaryPath(this.requiredVersion)
-      : null;
+    return await this.binaryExists(this.requiredVersion) ? this.getBinaryPath(this.requiredVersion) : null
   }`;
 
 if (getBinaryPathPattern.test(content)) {
@@ -104,15 +105,16 @@ if (getBinaryPathPattern.test(content)) {
 // =============================================================================
 // Original:
 //   z = B ? [...s, ...L] : [...s, o, ...L];
-//   this.logForDebugging(
+//   this.logForDebugging(B ? ...
 //
 // We want to add --verbose to the args array on Linux
+// Pattern is more flexible to handle various whitespace/newline arrangements
 
-const verbosePattern = /(z = B \? \[\.\.\.s, \.\.\.L\] : \[\.\.\.s, o, \.\.\.L\];)\s*\n(\s*this\.logForDebugging\()/;
+const verbosePattern = /(z = B \? \[\.\.\.s, \.\.\.L\] : \[\.\.\.s, o, \.\.\.L\];)\s*(this\.logForDebugging\()/;
 const verboseReplacement = `$1
-      // LINUX PATCH: Add --verbose flag for debugging
-      if (process.platform === "linux") z.push("--verbose");
-$2`;
+            // LINUX PATCH: Add --verbose flag for debugging
+            if (process.platform === "linux") z.push("--verbose");
+            $2`;
 
 if (verbosePattern.test(content)) {
   content = content.replace(verbosePattern, verboseReplacement);

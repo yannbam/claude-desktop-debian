@@ -80,7 +80,7 @@ MAINTAINER="Claude Desktop Linux Maintainers"
 DESCRIPTION="Claude Desktop for Linux"
 PROJECT_ROOT="$(pwd)" WORK_DIR="$PROJECT_ROOT/build" APP_STAGING_DIR="$WORK_DIR/electron-app" VERSION="" 
 echo -e "\033[1;36m--- Argument Parsing ---\033[0m"
-BUILD_FORMAT="deb"    CLEANUP_ACTION="no"  TEST_FLAGS_MODE=false  SKIP_DOWNLOAD=false  REPACK_ONLY=false  USE_DMG=false  RUN_PRETTIER=false
+BUILD_FORMAT="deb"    CLEANUP_ACTION="no"  TEST_FLAGS_MODE=false  SKIP_DOWNLOAD=false  REPACK_ONLY=false  USE_DMG=true  RUN_PRETTIER=true  PATCH_CLAUDE_CODE=true
 while [[ $# -gt 0 ]]; do
     key="$1"
     case $key in
@@ -110,18 +110,33 @@ while [[ $# -gt 0 ]]; do
         USE_DMG=true
         shift # past argument
         ;;
+        -e|--use-exe)
+        USE_DMG=false
+        shift # past argument
+        ;;
         -p|--prettier)
         RUN_PRETTIER=true
         shift # past argument
         ;;
+        --no-prettier)
+        RUN_PRETTIER=false
+        shift # past argument
+        ;;
+        --no-claude-code-patch)
+        PATCH_CLAUDE_CODE=false
+        shift # past argument
+        ;;
         -h|--help)
-        echo "Usage: $0 [--build deb|appimage] [--clean yes|no] [--skip-download] [--repack-only] [--use-dmg] [--prettier] [--test-flags]"
+        echo "Usage: $0 [--build deb|appimage] [--clean yes|no] [--skip-download] [--repack-only] [--use-exe] [--no-prettier] [--no-claude-code-patch] [--test-flags]"
         echo "  --build: Specify the build format (deb or appimage). Default: deb"
         echo "  --clean: Specify whether to clean intermediate build files (yes or no). Default: no"
         echo "  --skip-download, -s: Skip downloading the installer if it already exists in build/"
         echo "  --repack-only, -r: Skip download and extraction, repack asar from existing app.asar.contents and build package"
-        echo "  --use-dmg, -d: Use macOS Claude.dmg from build/ instead of downloading Windows .exe"
-        echo "  --prettier, -p: Run prettier on extracted JS files for readability (useful for debugging)"
+        echo "  --use-exe, -e: Use Windows .exe source instead of macOS DMG (default is DMG)"
+        echo "  --use-dmg, -d: (Default) Use macOS Claude.dmg from build/"
+        echo "  --prettier, -p: (Default) Run prettier on extracted JS files for readability"
+        echo "  --no-prettier: Disable prettier formatting"
+        echo "  --no-claude-code-patch: Disable Claude Code CLI patch for Linux"
         echo "  --test-flags: Parse flags, print results, and exit without building."
         exit 0
         ;;
@@ -784,6 +799,19 @@ fi
 
 echo "✓ Tray menu handler patched: function=${TRAY_FUNC}, tray_var=${TRAY_VAR}, check_var=${FIRST_CONST}"
 echo "##############################################################"
+
+# =============================================================================
+# Claude Code CLI Patch for Linux
+# =============================================================================
+# Makes Claude Desktop use the system-installed Claude Code CLI instead of
+# trying to download a native binary (which doesn't exist for Linux).
+# =============================================================================
+
+if [ "$PATCH_CLAUDE_CODE" = true ]; then
+    echo -e "\033[1;36m--- Claude Code CLI Patch ---\033[0m"
+    node "$PROJECT_ROOT/patch-claude-code-linux.js" "app.asar.contents/.vite/build/index.js"
+    echo -e "\033[1;36m--- End Claude Code Patch ---\033[0m"
+fi
 
 # Run prettier on patched JS files if requested (after patching, before repack)
 if [ "$RUN_PRETTIER" = true ]; then
