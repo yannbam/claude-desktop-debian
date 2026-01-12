@@ -1,6 +1,8 @@
 # DEV_SCRATCHPAD.md
 
-Working notes - ephemeral, transferred to DEV_DOCS.md when stable.
+Working notes for active development. Jot down insights, discoveries, and observations here during sessions. Transfer stable knowledge to DEV_DOCS.md before session end.
+
+---
 
 ## Session 97581287 (2025-01-12)
 
