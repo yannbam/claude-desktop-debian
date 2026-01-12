@@ -1,0 +1,63 @@
+{
+  "uuid": "357ee486-6e62-4f7f-8750-6a2c503ba1cd",
+  "name": "DMG Support for build.sh",
+  "details": "Add --use-dmg flag to build.sh allowing extraction from macOS Claude.dmg instead of Windows .exe",
+  "tasks": [
+    {
+      "name": "Investigate DMG structure",
+      "details": "Analyze DMG contents to understand file paths and extraction approach",
+      "status": "completed",
+      "priority": "high",
+      "uuid": "63757f34-20af-43d3-98f4-39169f4071b2",
+      "created_at": "2025-11-25T21:52:27.931Z",
+      "updated_at": "2025-11-25T21:52:27.931Z"
+    },
+    {
+      "name": "Design implementation",
+      "details": "Plan the code changes: new flag, extraction functions, path mapping",
+      "status": "completed",
+      "priority": "high",
+      "uuid": "66c4420d-5d03-4904-8f7d-571a50dca422",
+      "created_at": "2025-11-25T21:52:27.932Z",
+      "updated_at": "2025-11-25T21:54:21.322Z"
+    },
+    {
+      "name": "Implement --use-dmg flag",
+      "details": "Add CLI argument parsing for --use-dmg",
+      "status": "completed",
+      "priority": "medium",
+      "uuid": "c83eccee-98d2-4523-a65d-2fb485e8dce4",
+      "created_at": "2025-11-25T21:52:27.932Z",
+      "updated_at": "2025-11-25T21:55:17.943Z"
+    },
+    {
+      "name": "Implement DMG extraction",
+      "details": "Create extraction logic with proper paths for app.asar, icons, locale files",
+      "status": "completed",
+      "priority": "high",
+      "uuid": "51518030-bc22-4043-85b5-a66906d58f77",
+      "created_at": "2025-11-25T21:52:27.932Z",
+      "updated_at": "2025-11-25T21:56:56.204Z"
+    },
+    {
+      "name": "Refactor shared logic",
+      "details": "Extract common code between EXE and DMG paths for DRY principle",
+      "status": "completed",
+      "priority": "medium",
+      "uuid": "7de5fd79-2ae5-4811-9045-f3c85afe11d1",
+      "created_at": "2025-11-25T21:52:27.932Z",
+      "updated_at": "2025-11-25T21:56:56.204Z"
+    },
+    {
+      "name": "Test full build",
+      "details": "Test --use-dmg flag produces working package",
+      "status": "completed",
+      "priority": "high",
+      "uuid": "f55676fd-b54c-466e-954d-188f973ddef2",
+      "created_at": "2025-11-25T21:52:27.932Z",
+      "updated_at": "2025-11-25T22:01:15.976Z"
+    }
+  ],
+  "created_at": "2025-11-25T21:52:27.932Z",
+  "updated_at": "2025-11-25T22:01:15.976Z"
+}

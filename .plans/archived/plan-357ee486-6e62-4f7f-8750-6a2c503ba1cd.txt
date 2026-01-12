@@ -1,0 +1,10 @@
+🌳 "DMG Support for build.sh"
+📝 Add --use-dmg flag to build.sh allowing extraction from macOS Claude.dmg instead of Windows .exe
+📊 ██████████ 100% (6/6 tasks)
+
+├── ✅ |Investigate DMG structure| "Analyze DMG contents to understand file paths and extraction approach" (🔴)
+├── ✅ |Design implementation| "Plan the code changes: new flag, extraction functions, path mapping" (🔴)
+├── ✅ |Implement --use-dmg flag| "Add CLI argument parsing for --use-dmg" (🟡)
+├── ✅ |Implement DMG extraction| "Create extraction logic with proper paths for app.asar, icons, locale files" (🔴)
+├── ✅ |Refactor shared logic| "Extract common code between EXE and DMG paths for DRY principle" (🟡)
+└── ✅ |Test full build| "Test --use-dmg flag produces working package" (🔴)
