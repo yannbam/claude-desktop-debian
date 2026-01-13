@@ -31,9 +31,26 @@
 
 | Setting | Default | Override Flag |
 |---------|---------|---------------|
-| Source | macOS DMG | `--use-exe` |
+| Source | macOS DMG (auto-downloads) | `--use-exe` |
 | Prettier | enabled | `--no-prettier` |
 | Claude Code patch | enabled | `--no-claude-code-patch` |
+
+## Directory Structure
+
+```
+downloads/          # Persistent - downloaded installers (DMG/EXE)
+build/              # Ephemeral - cleaned each build (except --repack-only)
+├── claude-extract/ # Extracted installer contents
+├── electron-app/   # Staged Electron app
+└── node_modules/   # Local Electron/asar installation
+```
+
+## Source Downloads
+
+The build script automatically downloads installers if not present:
+- **DMG**: `downloads/Claude.dmg` from `https://claude.ai/api/desktop/darwin/universal/dmg/latest/redirect`
+- **EXE**: `downloads/Claude-Setup-*.exe` (architecture-specific)
+- Use `--skip-download` to skip downloading even if file exists
 
 ## Claude Code CLI Patch
 

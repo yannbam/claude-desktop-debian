@@ -78,7 +78,7 @@ echo "Target Architecture: $ARCHITECTURE"
 PACKAGE_NAME="claude-desktop"
 MAINTAINER="Claude Desktop Linux Maintainers"
 DESCRIPTION="Claude Desktop for Linux"
-PROJECT_ROOT="$(pwd)" WORK_DIR="$PROJECT_ROOT/build" APP_STAGING_DIR="$WORK_DIR/electron-app" VERSION="" 
+PROJECT_ROOT="$(pwd)" WORK_DIR="$PROJECT_ROOT/build" APP_STAGING_DIR="$WORK_DIR/electron-app" DOWNLOADS_DIR="$PROJECT_ROOT/downloads" VERSION="" 
 echo -e "\033[1;36m--- Argument Parsing ---\033[0m"
 BUILD_FORMAT="deb"    CLEANUP_ACTION="no"  TEST_FLAGS_MODE=false  SKIP_DOWNLOAD=false  REPACK_ONLY=false  USE_DMG=true  RUN_PRETTIER=true  PATCH_CLAUDE_CODE=true
 while [[ $# -gt 0 ]]; do
@@ -133,7 +133,7 @@ while [[ $# -gt 0 ]]; do
         echo "  --skip-download, -s: Skip downloading the installer if it already exists in build/"
         echo "  --repack-only, -r: Skip download and extraction, repack asar from existing app.asar.contents and build package"
         echo "  --use-exe, -e: Use Windows .exe source instead of macOS DMG (default is DMG)"
-        echo "  --use-dmg, -d: (Default) Use macOS Claude.dmg from build/"
+        echo "  --use-dmg, -d: (Default) Use macOS DMG (auto-downloads if not present)"
         echo "  --prettier, -p: (Default) Run prettier on extracted JS files for readability"
         echo "  --no-prettier: Disable prettier formatting"
         echo "  --no-claude-code-patch: Disable Claude Code CLI patch for Linux"
@@ -255,7 +255,7 @@ if [ -n "$DEPS_TO_INSTALL" ]; then
     echo "✓ System dependencies installed successfully via sudo."
 fi
 
-# rm -rf "$WORK_DIR"  #jbmod
+mkdir -p "$DOWNLOADS_DIR"
 mkdir -p "$WORK_DIR"
 mkdir -p "$APP_STAGING_DIR"
 
@@ -440,6 +440,12 @@ fi
 # Only run download/extraction/patching if NOT in repack-only mode
 if [ "$REPACK_ONLY" = false ]; then
 
+# Clean build directory to prevent mixing files from different versions
+echo "🧹 Cleaning build directory..."
+rm -r "$WORK_DIR" 2>/dev/null || true
+mkdir -p "$WORK_DIR"
+mkdir -p "$APP_STAGING_DIR"
+
 # --- Source Extraction (DMG or EXE) ---
 # This section extracts app.asar and resources from either macOS DMG or Windows EXE
 CLAUDE_EXTRACT_DIR="$WORK_DIR/claude-extract"
@@ -447,15 +453,22 @@ mkdir -p "$CLAUDE_EXTRACT_DIR"
 
 if [ "$USE_DMG" = true ]; then
     # ===================== DMG SOURCE =====================
-    echo -e "\033[1;36m--- Extract from macOS DMG ---\033[0m"
-    CLAUDE_DMG_PATH="$WORK_DIR/Claude.dmg"
+    echo -e "\033[1;36m--- Download/Extract macOS DMG ---\033[0m"
+    CLAUDE_DMG_PATH="$DOWNLOADS_DIR/Claude.dmg"
+    CLAUDE_DMG_URL="https://claude.ai/api/desktop/darwin/universal/dmg/latest/redirect"
 
-    if [ ! -f "$CLAUDE_DMG_PATH" ]; then
-        echo "❌ Claude.dmg not found in build/ directory"
-        echo "   Please download the macOS version and place it at: $CLAUDE_DMG_PATH"
-        exit 1
+    if [ "$SKIP_DOWNLOAD" = true ] && [ -f "$CLAUDE_DMG_PATH" ]; then
+        echo "⏭️  Skipping download (--skip-download flag set and Claude.dmg exists)"
+    elif [ -f "$CLAUDE_DMG_PATH" ]; then
+        echo "✓ Found existing Claude.dmg: $(du -h "$CLAUDE_DMG_PATH" | cut -f1)"
+    else
+        echo "📥 Downloading Claude Desktop DMG..."
+        if ! wget -L -O "$CLAUDE_DMG_PATH" "$CLAUDE_DMG_URL"; then
+            echo "❌ Failed to download Claude Desktop DMG from $CLAUDE_DMG_URL"
+            exit 1
+        fi
+        echo "✓ Download complete: Claude.dmg ($(du -h "$CLAUDE_DMG_PATH" | cut -f1))"
     fi
-    echo "✓ Found Claude.dmg: $(du -h "$CLAUDE_DMG_PATH" | cut -f1)"
 
     echo "📦 Extracting resources from Claude.dmg..."
     # 7z returns exit code 1 for warnings (like ignored symlinks in DMG)
@@ -503,7 +516,7 @@ if [ "$USE_DMG" = true ]; then
 else
     # ===================== EXE SOURCE =====================
     echo -e "\033[1;36m--- Download/Extract Windows EXE ---\033[0m"
-    CLAUDE_EXE_PATH="$WORK_DIR/$CLAUDE_EXE_FILENAME"
+    CLAUDE_EXE_PATH="$DOWNLOADS_DIR/$CLAUDE_EXE_FILENAME"
 
     if [ "$SKIP_DOWNLOAD" = true ] && [ -f "$CLAUDE_EXE_PATH" ]; then
         echo "⏭️  Skipping download (--skip-download flag set and $CLAUDE_EXE_FILENAME exists)"

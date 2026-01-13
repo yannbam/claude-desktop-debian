@@ -2,6 +2,9 @@
 build/
 build_*/
 
+# Downloaded installers
+downloads/
+
 # Dev folder
 .dev/
 
